@@ -67,6 +67,7 @@ export interface MeetingMinutesData {
   id: string;
   overview: MeetingOverview;
   executiveSummary: string[];
+  currentStatus?: string;
   speakerDiscussions: SpeakerDiscussion[];
   keyDiscussionPoints: KeyDiscussionPoint[];
   decisions: Decision[];

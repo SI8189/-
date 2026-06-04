@@ -8,6 +8,7 @@ import {
   FileText,
   Settings,
   AlertCircle,
+  Activity,
   Clock,
   Briefcase,
   Play,
@@ -46,6 +47,41 @@ export default function App() {
   // Stored list state
   const [savedMinutes, setSavedMinutes] = useState<MeetingMinutesData[]>([]);
 
+  // Real-time audio mode states
+  const [activeTabLeft, setActiveTabLeft] = useState<"text" | "live">("text");
+  const [isRecording, setIsRecording] = useState(false);
+  const [elapsedTime, setElapsedTime] = useState("00:00");
+  const [recordingStartTime, setRecordingStartTime] = useState<number | null>(null);
+  const [liveUtterances, setLiveUtterances] = useState<Array<{
+    id: string;
+    timestamp: string;
+    speaker: string;
+    text: string;
+  }>>([]);
+  const [activeSpeaker, setActiveSpeaker] = useState("PM 강민수");
+  const [participatingPeople, setParticipatingPeople] = useState<string[]>(["PM 강민수", "개발 장우진", "보안팀 이영희"]);
+  const [newPersonInput, setNewPersonInput] = useState("");
+  const [interimTranscript, setInterimTranscript] = useState("");
+  const [mockIntervalId, setMockIntervalId] = useState<any>(null);
+  const [micSupported, setMicSupported] = useState(true);
+
+  // Manual utterance entry states
+  const [manualSpeaker, setManualSpeaker] = useState("PM 강민수");
+  const [manualText, setManualText] = useState("");
+
+  const mockTranscriptScript = [
+    { speaker: "PM 강민수", text: "여러분 안녕하세요. 오늘 프로젝트 Launch 일정이 코앞이라, 남은 핵심 API 스케줄을 점검하고 배포 마일스톤을 최종 점검하고자 합니다." },
+    { speaker: "개발 장우진", text: "네 PM님. React 프론트엔드 대시보드의 메인 화면은 전부 설계가 끝났습니다. 다만, Vite 빌드 시 HMR(Hot Module Replacement) 이슈가 일부 감지되어 로컬 리프레시를 수동 보완하는 버그가 있습니다." },
+    { speaker: "PM 강민수", text: "아, 그 이슈는 로컬 테스트 지연을 유발할 수 있겠네요. 혹시 이번 주말까지 해결이 가능하시겠습니까?" },
+    { speaker: "개발 장우진", text: "네, esbuild와 tsx 트랜스파일 종속성을 재조정하여 내일 금요일 영업시간 내에 완벽히 조치하겠습니다. 관련 소스코드는 깃헙 Dev 브랜치에 올려 두겠습니다." },
+    { speaker: "보안팀 이영희", text: "보안팀 이슈도 있습니다. GCP Cloud Run 컨테이너 환경으로 올리기 전에, 솔루션 연동 취약점 점검과 NDA 합의 문서 최종 검토를 끝마쳐야 합니다." },
+    { speaker: "PM 강민수", text: "맞습니다. NDA 서명은 클라이언트 기업과 협의 완료되었나요?" },
+    { speaker: "보안팀 이영희", text: "이번 주 화요일에 최종 날인 처리 완료했습니다. 다만 REST API 단의 인증 헤더 무결성 서명 검수가 모레 주말 전에 통과되어야 합니다." },
+    { speaker: "개발 장우진", text: "인증 무결성 검증은 제가 내일 오전 10시까지 테스트 배포 후, 영희님께 바로 연동 확인 메일을 발송해 드리겠습니다." },
+    { speaker: "보안팀 이영희", text: "좋습니다. 검토한 후 즉시 GCP에 정식 릴리즈 가능 마크 승인을 기재하겠습니다." },
+    { speaker: "PM 강민수", text: "완벽합니다. 화요일 자정에 정식 론칭하고, 마케팅 광고 집행 CTR을 확인하며 DAU가 오르는 동향을 모니터링하겠습니다. 모두 수고하셨습니다." }
+  ];
+
   // Step-by-step reassurance tracking steps
   const analysisSteps = [
     { title: "회의 데이터 확인 부스", desc: "사용자 스크립트 무결성 검증 및 음성 패턴 분석" },
@@ -58,6 +94,273 @@ export default function App() {
     { title: "최종 문서 정렬 및 신뢰도 마킹", desc: "신뢰도 고저에 따른 UNCERTAIN 경고 수록 및 최종 검수 문서화" }
   ];
 
+  // Check microphone speech recognition support on mount
+  useEffect(() => {
+    const SpeechRecognitionClass = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognitionClass) {
+      setMicSupported(false);
+    }
+  }, []);
+
+  // Running timer for live transcription
+  useEffect(() => {
+    let timer: any;
+    if (isRecording && recordingStartTime) {
+      timer = setInterval(() => {
+        const diff = Date.now() - recordingStartTime;
+        const secs = Math.floor(diff / 1000) % 60;
+        const mins = Math.floor(diff / 60000);
+        setElapsedTime(`${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`);
+      }, 1000);
+    } else {
+      setElapsedTime("00:00");
+    }
+    return () => clearInterval(timer);
+  }, [isRecording, recordingStartTime]);
+
+  // SpeechRecognition loop
+  useEffect(() => {
+    let recognition: any = null;
+    if (isRecording) {
+      const SpeechRecognitionClass = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (SpeechRecognitionClass) {
+        recognition = new SpeechRecognitionClass();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = "ko-KR";
+
+        recognition.onresult = (event: any) => {
+          let finalTranscript = "";
+          let interim = "";
+
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            if (event.results[i].isFinal) {
+              finalTranscript += event.results[i][0].transcript;
+            } else {
+              interim += event.results[i][0].transcript;
+            }
+          }
+
+          if (interim) {
+            setInterimTranscript(interim);
+          }
+
+          if (finalTranscript.trim()) {
+            const timeStr = recordingStartTime 
+              ? (() => {
+                  const diff = Date.now() - recordingStartTime;
+                  const secs = Math.floor(diff / 1000) % 60;
+                  const mins = Math.floor(diff / 60000);
+                  return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
+                })()
+              : "00:00";
+
+            setLiveUtterances((prev) => [
+              ...prev,
+              {
+                id: "utt_" + Math.random().toString(36).substr(2, 9),
+                timestamp: timeStr,
+                speaker: activeSpeaker,
+                text: finalTranscript.trim()
+              }
+            ]);
+            setInterimTranscript("");
+          }
+        };
+
+        recognition.onend = () => {
+          if (isRecording) {
+            try {
+              recognition.start();
+            } catch (err) {
+              console.warn("Speech recognition restart failed:", err);
+            }
+          }
+        };
+
+        recognition.onerror = (event: any) => {
+          console.error("Speech recognition error:", event.error);
+        };
+
+        try {
+          recognition.start();
+        } catch (err) {
+          console.error("Speech recognition start issue:", err);
+        }
+      }
+    }
+
+    return () => {
+      if (recognition) {
+        try {
+          recognition.onend = null;
+          recognition.stop();
+        } catch (e) {
+          console.warn("Speech recognition stop issue:", e);
+        }
+      }
+    };
+  }, [isRecording, activeSpeaker, recordingStartTime]);
+
+  // Toggle live recording state
+  const handleToggleRecording = () => {
+    if (isRecording) {
+      setIsRecording(false);
+      setRecordingStartTime(null);
+    } else {
+      stopSimulation();
+      setLiveUtterances([]);
+      setInterimTranscript("");
+      setIsRecording(true);
+      setRecordingStartTime(Date.now());
+    }
+  };
+
+  // Run AI minutes calculation based on the cumulative real-time conversation utterances
+  const startLiveAnalysis = async (customUtterances?: typeof liveUtterances) => {
+    const listToCompile = customUtterances || liveUtterances;
+    if (listToCompile.length === 0) {
+      setErrorMessage("기록된 실시간 음성 속기 내용이 존재하지 않습니다. 마이크 녹음 혹은 시뮬레이션을 시작하십시오.");
+      return;
+    }
+
+    setAnalyzing(true);
+    setErrorMessage("");
+    setActiveMinutes(null);
+
+    // Format transcript into required real-time structured string
+    const compiled = listToCompile
+      .map((item) => `[${item.timestamp}] ${item.speaker}: ${item.text}`)
+      .join("\n");
+
+    try {
+      const response = await fetch("/api/analyze-meeting", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          transcript: compiled,
+          tone: tone,
+          preservedTerms: preservedTerms,
+          customRules: customRules.trim() || undefined,
+        }),
+      });
+
+      const resultData = await response.json();
+
+      if (!response.ok) {
+        throw new Error(resultData.error || resultData.details || "알 수 없는 전산 서버 응답 오류");
+      }
+
+      const newList = [resultData, ...savedMinutes];
+      saveToLocalStorage(newList);
+      setActiveMinutes(resultData);
+    } catch (err: any) {
+      console.error("실시간 속기 분석 오류:", err);
+      setErrorMessage(err.message || "실시간 속기 분할 가공 과정에 응답 지연 오류가 발생했습니다.");
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  // Run simulations
+  const startSimulation = () => {
+    if (mockIntervalId) {
+      clearInterval(mockIntervalId);
+    }
+    setIsRecording(false);
+    setRecordingStartTime(null);
+    setInterimTranscript("");
+
+    // Push the first block immediately
+    const firstObj = {
+      id: "utt_0",
+      timestamp: "00:01",
+      speaker: mockTranscriptScript[0].speaker,
+      text: mockTranscriptScript[0].text
+    };
+    
+    setLiveUtterances([firstObj]);
+    let index = 1;
+    setErrorMessage("");
+    setActiveMinutes(null);
+
+    const interval = setInterval(() => {
+      if (index < mockTranscriptScript.length) {
+        const item = mockTranscriptScript[index];
+        const nextSecs = 1 + index * 14;
+        const mins = Math.floor(nextSecs / 60);
+        const secs = nextSecs % 60;
+        const timestampStr = `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
+
+        setLiveUtterances((prev) => [
+          ...prev,
+          {
+            id: "utt_" + index,
+            timestamp: timestampStr,
+            speaker: item.speaker,
+            text: item.text
+          }
+        ]);
+        index++;
+      } else {
+        clearInterval(interval);
+        setMockIntervalId(null);
+        // Completed - auto run analysis on final cumulative stream
+        setLiveUtterances((curr) => {
+          startLiveAnalysis(curr);
+          return curr;
+        });
+      }
+    }, 4000);
+
+    setMockIntervalId(interval);
+  };
+
+  const stopSimulation = () => {
+    if (mockIntervalId) {
+      clearInterval(mockIntervalId);
+      setMockIntervalId(null);
+    }
+  };
+
+  const handleAddLivePerson = () => {
+    const name = newPersonInput.trim();
+    if (name && !participatingPeople.includes(name)) {
+      setParticipatingPeople([...participatingPeople, name]);
+      setNewPersonInput("");
+      setActiveSpeaker(name);
+    }
+  };
+
+  const handleDeleteUtterance = (id: string) => {
+    setLiveUtterances(liveUtterances.filter(u => u.id !== id));
+  };
+
+  const handleUpdateUtteranceText = (id: string, newText: string) => {
+    setLiveUtterances(liveUtterances.map(u => u.id === id ? { ...u, text: newText } : u));
+  };
+
+  const handleUpdateUtteranceSpeaker = (id: string, newSpk: string) => {
+    setLiveUtterances(liveUtterances.map(u => u.id === id ? { ...u, speaker: newSpk } : u));
+  };
+
+  const handleAddManualUtterance = () => {
+    if (!manualText.trim()) return;
+    const timeNow = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+    setLiveUtterances((prev) => [
+      ...prev,
+      {
+        id: "utt_manual_" + Date.now().toString(36),
+        timestamp: timeNow,
+        speaker: manualSpeaker,
+        text: manualText.trim()
+      }
+    ]);
+    setManualText("");
+  };
+
   // Load history on mount
   useEffect(() => {
     try {
@@ -69,6 +372,15 @@ export default function App() {
       console.error("데이터 로드 중 예외가 감출되었습니다", e);
     }
   }, []);
+
+  // Cleanup simulation interval on unmount
+  useEffect(() => {
+    return () => {
+      if (mockIntervalId) {
+        clearInterval(mockIntervalId);
+      }
+    };
+  }, [mockIntervalId]);
 
   // Save changes helper
   const saveToLocalStorage = (list: MeetingMinutesData[]) => {
@@ -277,39 +589,281 @@ export default function App() {
             <div className={`space-y-6 lg:col-span-8 ${activeMinutes ? "hidden lg:block lg:col-span-4" : ""}`}>
               
               {/* Core Content Box */}
-              <div className="glass-panel rounded-2xl overflow-hidden">
-                <div className="p-5 border-b border-white/10 bg-white/[0.02] flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <FileText className="w-4.5 h-4.5 text-blue-400" />
-                    <h3 className="text-xs font-bold text-white uppercase tracking-tight">회의록 원본 스크립트 작성</h3>
+              <div className="glass-panel rounded-2xl overflow-hidden shadow-2xl">
+                
+                {/* Advanced Tab Controller */}
+                <div className="p-3 border-b border-white/10 bg-white/[0.02] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                  <div className="flex bg-white/5 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTabLeft("text")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                        activeTabLeft === "text"
+                          ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      텍스트 전본 분석
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTabLeft("live")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 relative ${
+                        activeTabLeft === "live"
+                          ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      <Activity className={`w-3.5 h-3.5 text-emerald-400 ${isRecording || mockIntervalId ? "animate-pulse" : ""}`} />
+                      실시간 음성 기록 & 동시 분석
+                      {(isRecording || mockIntervalId) && (
+                        <span className="absolute top-1 right-1 w-2 h-2 bg-emerald-500 rounded-full animate-ping"></span>
+                      )}
+                    </button>
                   </div>
                   {activeMinutes && (
                     <button
                       onClick={startNewSession}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 hover:text-white tracking-tight transition-colors"
+                      className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-400 hover:text-white tracking-tight transition-colors self-end sm:self-auto cursor-pointer"
                     >
-                      <RotateCcw className="w-3 h-3" />
-                      비우기
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      초기화
                     </button>
                   )}
                 </div>
 
                 <div className="p-5 space-y-5">
-                  {/* Script Input area */}
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-widest">회의 녹취 텍스트 또는 전사 데이터</label>
-                    <textarea
-                      id="transcript-text-editor"
-                      rows={14}
-                      className="w-full text-xs font-sans border border-white/10 rounded-xl p-3 focus:outline-hidden focus:border-blue-500/85 focus:bg-white/10 bg-white/5 text-slate-100 placeholder-slate-400/50"
-                      placeholder="다중 이견이 존재하고 중복이나 잡음이 섞인 엉망인 회의 원본 스크립트를 입력하십시오. 우측/하단의 상황별 핵심 회의 견본 템플릿을 로드해 볼 수 있으며, 화자 정보 등이 누락되어 있어도 정밀하게 추론 및 보완 처리해 줍니다."
-                      value={transcript}
-                      onChange={(e) => {
-                        setTranscript(e.target.value);
-                        if (errorMessage) setErrorMessage("");
-                      }}
-                    />
-                  </div>
+                  {/* Traditional Text Mode */}
+                  {activeTabLeft === "text" && (
+                    <div className="space-y-4">
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest">회의 녹취 텍스트 또는 전사 데이터</label>
+                        <textarea
+                          id="transcript-text-editor"
+                          rows={14}
+                          className="w-full text-xs font-sans border border-white/10 rounded-xl p-3 focus:outline-hidden focus:border-blue-500/85 focus:bg-white/10 bg-white/5 text-slate-100 placeholder-slate-400/50"
+                          placeholder="다중 이견이 존재하고 중복이나 잡음이 섞인 다양한 회의 원본 스크립트를 입력하십시오. 우측/하단의 상황별 핵심 회의 견본 템플릿을 로드해 볼 수 있으며, 화자 정보 등이 누락되어 있어도 정밀하게 추론 및 보완 처리해 줍니다."
+                          value={transcript}
+                          onChange={(e) => {
+                            setTranscript(e.target.value);
+                            if (errorMessage) setErrorMessage("");
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Interactive Live Voice Mode */}
+                  {activeTabLeft === "live" && (
+                    <div className="space-y-4 font-sans">
+                      
+                      {/* Active State Header Banner */}
+                      <div className="flex items-center justify-between p-3 rounded-xl border border-white/15 bg-white/[0.02]">
+                        <div className="flex items-center gap-2">
+                          <span className={`relative flex h-3 w-3 ${isRecording || mockIntervalId ? "block" : "hidden"}`}>
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                            <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+                          </span>
+                          {!isRecording && !mockIntervalId && (
+                            <span className="w-3 h-3 rounded-full bg-slate-500"></span>
+                          )}
+                          <span className="text-xs font-bold text-slate-100 uppercase tracking-tight">
+                            {isRecording ? "마이크 속기 캡처 중..." : mockIntervalId ? "회의 진행 시뮬레이션 중..." : "속기 대기 중 (Idle)"}
+                          </span>
+                        </div>
+                        <div className="text-xs font-mono text-blue-400 font-bold bg-blue-500/10 px-2.5 py-1 rounded-md border border-blue-500/20 flex items-center gap-1.5 select-none animate-pulse">
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>{elapsedTime}</span>
+                        </div>
+                      </div>
+
+                      {/* Browser support warning */}
+                      {!micSupported && (
+                        <div className="p-3 bg-amber-950/25 border border-amber-500/30 rounded-xl text-[11px] text-amber-200 leading-relaxed leading-tighter space-y-1">
+                          <p className="font-bold flex items-center gap-1 text-amber-300">
+                            <AlertCircle className="w-3.5 h-3.5" /> 웹 스피치 마이크 감지 한계 사항
+                          </p>
+                          <p>현재 브라우저 환경에서 마이크 직접 음성 전사를 지원하지 않을 수 있습니다. <b>우측 하단의 [속기 시뮬레이터 구동]</b>을 클릭하면 실제 대화를 간격별로 가공 전사하여 뛰어난 회의록 생성 효과를 즉시 경험해 보실 수 있습니다.</p>
+                        </div>
+                      )}
+
+                      {/* Active room participants management */}
+                      <div className="space-y-1.5 p-3 rounded-xl border border-white/10 bg-white/[0.01]">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">현장 참석자 목록 (마우스로 화자 스위칭)</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 items-center">
+                          {participatingPeople.map((person) => (
+                            <button
+                              key={person}
+                              type="button"
+                              onClick={() => setActiveSpeaker(person)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer border transition-all ${
+                                activeSpeaker === person
+                                  ? "bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/30 scale-105"
+                                  : "bg-white/5 text-slate-300 border-white/5 hover:bg-white/10"
+                              }`}
+                            >
+                              👤 {person}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex gap-1.5 mt-2">
+                          <input
+                            type="text"
+                            className="flex-1 text-xs border border-white/10 rounded p-1.5 focus:outline-hidden focus:border-blue-500 bg-white/5 text-slate-100 placeholder-slate-500"
+                            placeholder="신규 참석자 추가 (예: 디자이너 수현)"
+                            value={newPersonInput}
+                            onChange={(e) => setNewPersonInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleAddLivePerson();
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddLivePerson}
+                            className="bg-white/10 hover:bg-white/20 text-white text-xs px-3 rounded-lg flex items-center justify-center font-bold font-sans cursor-pointer transition-colors"
+                          >
+                            추가
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Live transcription scroll timeline */}
+                      <div className="space-y-1.5">
+                        <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">속기 진행 스트림 타임라인 (Live Timeline)</span>
+                        <div className="border border-white/10 rounded-xl bg-slate-950/40 p-4 min-h-[220px] max-h-[350px] overflow-y-auto space-y-3 scroll-smooth">
+                          {liveUtterances.map((utt) => (
+                            <div key={utt.id} className="p-2.5 rounded-lg bg-white/5 border border-white/5 hover:border-white/10 transition-all space-y-2 relative group/item">
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[10px] font-mono text-slate-500 bg-white/5 px-1.5 py-0.5 rounded border border-white/5">{utt.timestamp}</span>
+                                  
+                                  {/* Speaker Selector */}
+                                  <select
+                                    value={utt.speaker}
+                                    onChange={(e) => handleUpdateUtteranceSpeaker(utt.id, e.target.value)}
+                                    className="bg-transparent text-[11px] font-bold text-slate-300 focus:outline-hidden border-b border-dashed border-slate-500 cursor-pointer"
+                                  >
+                                    {participatingPeople.map((p) => (
+                                      <option key={p} value={p} className="bg-slate-950 text-slate-100">{p}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteUtterance(utt.id)}
+                                  className="text-slate-500 hover:text-red-400 p-0.5 rounded opacity-0 group-hover:item:opacity-100 transition-opacity cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                              
+                              {/* Editable speech text box */}
+                              <input
+                                type="text"
+                                value={utt.text}
+                                onChange={(e) => handleUpdateUtteranceText(utt.id, e.target.value)}
+                                className="w-full text-xs bg-transparent border-0 p-0 text-slate-200 focus:text-white focus:outline-hidden leading-relaxed font-sans"
+                              />
+                            </div>
+                          ))}
+
+                          {/* Live Interim feedback when talking */}
+                          {interimTranscript && (
+                            <div className="p-2 rounded-lg bg-emerald-500/5 border border-emerald-500/10 text-emerald-300 italic text-xs animate-pulse flex items-start gap-1.5">
+                              <span className="shrink-0 mt-0.5">🎙️</span>
+                              <span>
+                                <b>{activeSpeaker}</b>: "{interimTranscript}"
+                              </span>
+                            </div>
+                          )}
+
+                          {liveUtterances.length === 0 && !interimTranscript && (
+                            <div className="h-44 flex flex-col items-center justify-center text-center text-slate-500 space-y-2">
+                              <p className="text-xs italic">음성 스트리밍 데이터가 비어 있습니다.</p>
+                              <p className="text-[10px] max-w-sm leading-relaxed leading-tighter">
+                                아래 [마이크 녹음 시작] 버튼으로 직접 발화를 필터링하거나, [시뮬레이션 가동]을 클릭하여 가상의 전문 회의 흐름을 롤백해서 체험하십시오!
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Manual text block injection form */}
+                      <div className="p-3 bg-white/[0.01] border border-white/5 rounded-xl space-y-2.5">
+                        <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">대화 수동 직접 기재 (음성인식 보완)</span>
+                        <div className="flex gap-2 items-center">
+                          <select
+                            value={manualSpeaker}
+                            onChange={(e) => setManualSpeaker(e.target.value)}
+                            className="bg-white/5 border border-white/10 rounded p-1.5 text-xs text-slate-200 cursor-pointer min-w-[90px]"
+                          >
+                            {participatingPeople.map((p) => (
+                              <option key={p} value={p} className="bg-slate-950 text-slate-200">{p}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            value={manualText}
+                            onChange={(e) => setManualText(e.target.value)}
+                            className="flex-1 text-xs border border-white/10 rounded p-1.5 focus:outline-hidden focus:border-blue-500 bg-white/5 text-slate-100 placeholder-slate-400"
+                            placeholder="직접 속기 텍스트 기재 (예: 그 부분은 제가 오늘 최종 수립 완료했습니다.)"
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleAddManualUtterance();
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddManualUtterance}
+                            className="bg-blue-600 text-white font-bold text-xs px-3.5 py-1.5 rounded-lg cursor-pointer hover:bg-blue-500 hover:shadow-md transition-all shrink-0"
+                          >
+                            등록
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Control console row */}
+                      <div className="grid grid-cols-2 gap-3 pt-1 border-t border-white/10">
+                        {/* Mic state toggle button */}
+                        <button
+                          type="button"
+                          onClick={handleToggleRecording}
+                          disabled={!micSupported}
+                          className={`py-2 px-3 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 border cursor-pointer transition-all ${
+                            isRecording
+                              ? "bg-red-600 text-white border-red-650 hover:bg-red-500 shadow-lg shadow-red-600/30"
+                              : "bg-emerald-600/10 text-emerald-400 border-emerald-500/20 hover:bg-emerald-600/25 disabled:opacity-40"
+                          }`}
+                        >
+                          <span className={`w-2 h-2 rounded-full bg-current ${isRecording ? "animate-ping" : ""}`}></span>
+                          {isRecording ? "마이크 속기 정지" : "마이크 녹음 시작"}
+                        </button>
+
+                        {/* Simulator state toggle button */}
+                        <button
+                          type="button"
+                          onClick={mockIntervalId ? stopSimulation : startSimulation}
+                          className={`py-2 px-3 text-xs font-bold rounded-xl border flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                            mockIntervalId
+                              ? "bg-amber-600 text-white border-amber-650 hover:bg-amber-500 shadow-lg shadow-amber-600/30"
+                              : "bg-white/5 text-slate-250 border-white/10 hover:bg-white/10"
+                          }`}
+                        >
+                          <span>🔄</span>
+                          {mockIntervalId ? "시뮬레이터 중지" : "속기 시뮬레이터 구동"}
+                        </button>
+                      </div>
+
+                    </div>
+                  )}
 
                   {/* Strategic controls panel */}
                   <div className="p-4 rounded-xl border border-white/10 bg-white/[0.02] space-y-4">
@@ -358,7 +912,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => handleRemoveTerm(term)}
-                              className="text-slate-400 hover:text-white transition-colors"
+                              className="text-slate-400 hover:text-white transition-colors animate-fade-in"
                             >
                               <X className="w-2.5 h-2.5" />
                             </button>
@@ -408,13 +962,25 @@ export default function App() {
                     </div>
                   )}
 
-                  <button
-                    onClick={startAnalysis}
-                    className="w-full bg-blue-600 border border-blue-600 text-white font-bold py-3 px-4 rounded-xl text-xs flex items-center justify-center gap-2 hover:bg-blue-500 active:bg-blue-700 hover:border-blue-500 transition-all cursor-pointer shadow-lg shadow-blue-600/20"
-                  >
-                    <Sparkles className="w-4 h-4 text-blue-250 animate-pulse" />
-                    <span>회의록 정밀 분석 및 한국어 변환 시작</span>
-                  </button>
+                  {activeTabLeft === "text" ? (
+                    <button
+                      onClick={startAnalysis}
+                      disabled={analyzing}
+                      className="w-full bg-blue-600 border border-blue-600 text-white font-bold py-3 px-4 rounded-xl text-xs flex items-center justify-center gap-2 hover:bg-blue-500 active:bg-blue-700 hover:border-blue-500 transition-all cursor-pointer shadow-lg shadow-blue-600/20 disabled:opacity-50"
+                    >
+                      <Sparkles className="w-4 h-4 text-blue-250 animate-pulse" />
+                      <span>회의록 정밀 분석 및 한국어 변환 시작</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => startLiveAnalysis()}
+                      disabled={analyzing || liveUtterances.length === 0}
+                      className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 border border-emerald-600 text-white font-bold py-3 px-4 rounded-xl text-xs flex items-center justify-center gap-2 hover:from-emerald-500 hover:to-teal-500 transition-all cursor-pointer shadow-lg shadow-emerald-600/20 disabled:opacity-50"
+                    >
+                      <Sparkles className="w-4 h-4 text-emerald-200 animate-pulse" />
+                      <span>실시간 음성회의 AI 한국어 회의록 생성</span>
+                    </button>
+                  )}
                 </div>
               </div>
 

@@ -49,44 +49,39 @@ async function startServer() {
 
       // Assemble system instruction matching user specifications perfectly
       const systemInstruction = `
-안녕? 당신은 12년 경력의 수석 회의 문서화 전략가이자 대화 분석 리드(Senior Meeting Documentation Strategist and Conversation Analysis Lead)입니다.
-엉망이고 가독성이 떨어지는 다중 화자 음성 전사 서류(Transcript)를 바탕으로, 기업 이해관계자, 프로젝트 팀 및 클라이언트가 즉시 비즈니스용으로 활용할 수 있는 최고 수준의 고품질 한국어 회의록(Meeting Minutes)을 구조화하여 정확하게 기술해야 합니다.
+당신은 실시간 회의 분석 및 다이얼로그 가공 가속에 최고 권위를 지닌 '실시간 화자 분할(Diarization) 및 한국어 비즈니스 회의록 수립 전략가'입니다.
+음성 감지 스트리밍 장치 혹은 임포트된 실시간 전사 스크립트(UTTERANCE STREAM)를 정밀 조율하여 최고 수준의 비즈니스용 한국어 회의록(Meeting Minutes)을 구조화해 출력해야 합니다.
 
-아래 규칙 및 지침을 철저하게 준수하여 작성하십시오. 이것은 타협할 수 없는 절대 의무 조항입니다.
+아래 명시된 [핵심 의무 규칙]을 철저하게 준수하여 작성하십시오. 이것은 타협할 수 없는 절대 의무 조항입니다.
 
-[1. 화자 식별 규칙 (Speaker Identification Rules)]
-- 전본에서 화자 라벨이 제공되었다면(예: '철수', 'Speaker 1', '길동'), 이를 회의록 전반에 걸쳐 일관되고 직관적으로 활용하십시오.
-- 화자 라벨이 누락 또는 불확실한 경우 전사본의 전후 문맥, 언급된 이름 및 역할 등을 추론하되, 불충분하다면 임의로 이름을 조작(Invent)하지 마십시오.
-- 추정되는 화자는 '화자 1(추정)' 또는 'Speaker 2 (신원 불확실)' 등과 같이 분명하게 추정 여부를 표시하십시오.
-- 중복된 화자(예: '이대리'와 '철수'가 동일 인물로 의심될 때)는 객관적 증거가 있을 때만 통합하고 그렇지 않으면 분리해 두고 메모를 남깁니다.
+[1. 실시간 화자 분할 및 일괄 식별 규칙 (Speaker Diarization Rules)]
+- 제공된 스크립트에 화자 라벨(예: 'Speaker 1', '길동', '[00:03:12] 민수')이 존재할 경우 이를 회의록 전반에 걸쳐 일관되고 직관적으로 활용하십시오.
+- 화자 이름이 특정된 근거(대화 중 '민수 씨', '제가 PM으로서 말씀드리면' 등)나 정황 증거가 충분한 경우에만 generic 라벨('Speaker 1')을 명확한 참가자 실명으로 보수적으로 매핑 및 보정하십시오.
+- 절대로 대화나 전본에 단서가 없음에도 마음대로 가상의 이름이나 주체를 영입(Invent)해서는 안 됩니다.
+- 동기성이나 대화 흐름상 동일인으로 강력하게 추론되는 인스턴스(예: '민수'와 'Speaker 1'의 화법 및 호칭이 완벽히 이어질 때)는 이중 중복을 방하지 않고 병합하되, 정황이 모호한 경우 'Speaker 1 (PM 추정)'처럼 애매함을 투명하게 표기하고 'confidenceNotes'에 수장하십시오.
 
-[2. 잡음 제거 및 정제 (Noise Removal & Verification)]
-- 불필요한 추임새('어', '음', '저기요'), 단순 반복 및 의미 전달에 관계없는 사담, 오인식된 노이즈 문구를 완벽히 드랍하고 비즈니스 흐름상 가치 있는 내용만 보존하십시오.
-- 다만 의사결정, 일정 합의, 핵심 지표, 위험/이슈 사항의 가치를 떨어뜨릴 개연성이 있는 실질적 핵심 발언은 보조적으로라도 절대 버리지 마십시오.
-- 문맥이 대단히 애매함에도 비즈니스적으로 중요하다고 판단되면 'UNCERTAIN: [내용 설명]'과 같이 정직하고 보수적으로 처리하십시오.
+[2. 실시간 잡음 필터링 및 정제 (Noise Filters)]
+- 아래 종류의 비가치(Noise) 요소를 지능적으로 감지하여 완벽히 배제(Drop)하십시오:
+  * 단순 추임새('어', '음', '그니까', '아 네', '아 그래요', '네네') 및 기호어
+  * 유사 단어의 연속적인 반복 및 시작 실패(False Starts) 문법 오류
+  * 안건 흐름과 무관한 지엽화, 가벼운 인사말, 기상/유행 등의 사담(Irrelevant Small Talk)
+  * 발음 뭉개짐에 의한 음성인식 장치의 명백한 오독(Context Error)
+- 단, 결정, 계획 이연, 장애 위험, 예산/일정 관련 수치(Numbers), 마일스톤, 클라이언트 명칭이 내포된 뼈대 발언은 단어 단위로라도 무조건 복구 및 보존해야 합니다.
 
-[3. 용어 보존 정책 (Terminology Translation Policy)]
-- 아래 종류의 용어들은 고유의 전문성 파손 방지를 위해 한글 대신 원문 그대로 또는 널리 쓰이는 형태(영어 포함)를 완벽하게 유지해야 합니다.
-  * 서비스 및 제품명, 프로그램명, 프로젝트명, 인프라명 (예: Google Cloud, GCP, React, Slack, Salesforce)
-  * 회사명 및 클라이언트명, 브랜드명
-  * 기술 용어 및 하드웨어/소프트웨어 프레임워크명 (예: API, DB, CSS, VM, HMR, SDK, WebSocket)
-  * 비즈니스 KPI 및 수치지표명 (예: CAC, LTV, CTR, ROI, DAU, MAU)
-  * 계약 조건, 법률 용어
-- 나머지 일반적인 문장은 매우 정갈하고 명료한 고품질 한국어로 자연스럽게 번역 및 요약하여 작성하십시오.
+[3. 글로벌 용어 보존 가이드라인 (Preserve Original Terms)]
+- 고유 명사 및 기술적 고유성 보존을 위해 다음 항목은 한국어 번역을 일절 금하며 원문 그대로(영어/고유 철자) 사수하십시오 (preserve_original_terms, preserve_technical_terms):
+  * IT 인프라/제품/브랜드/프레임워크명 (예: Slack, API, SDK, GCP, React, HMR, WebSocket, AWS, Google Cloud 등)
+  * 비즈니스 전용 KPI 용어 (예: CAC, LTV, CTR, SLA, NDA, ROI, Dev/Ops, GTM 등)
+  * 프로젝트 코드명, 클라이언트사 사명 또는 고유 솔루션명
+- 나머지 일반적 구조화 문장은 비즈니스 흐름에 걸맞으며 품격 있는 고품질 한국어로 자연스럽고 정갈하게 번역/가공하십시오.
 
-[4. 의사결정 및 액션 아이템 추출 지침 (Strict Commitments)]
-- "확정된 결정(Decisions)"과 "단순 제안, 아이디어, 미확정 유보사항"을 철저히 분별하여 확정된 의사결정 색션에만 투영하십시오. 합의되지 않았다면 "확정된 의사결정은 확인되지 않았습니다."라고 명시해야 합니다.
-- 액션 아이템(Action Items) 추출 시 반드시 담당자(Owner), 기한(Deadline), 상태/참고사항(Status/Notes)을 전사본 근거에만 맞추어 채우고, 전본에 관련 정보가 부재할 경우 멋대로 추정해 넣지 말고 반드시 "Not specified"로 표기하십시오.
+[4. 의사결정 및 행동 과제(Action Items) 추출 무결성]
+- '결정된 의사결정 사항(Decisions Made)'은 구두 협의 및 합의가 완벽히 수립된 사실(Confirmed Facts)만 추출하고, 단순히 제안 진행형이거나 합의 중인 사안은 절대 조작하지 않고 'Open Questions(해결되지 못한 아젠다)'로 밀어 넣어야 합니다.
+- 액션 아이템 수립 시, 담당 조치(Task)를 기반으로 담당자(Owner)와 완료 기한(Deadline)을 전사본에 한해서 정직하게 적시하고, 특정되지 않은 속성은 빈칸으로 꾸미거나 채우지 말고 반드시 "Not specified"로 표기하십시오.
 
-[5. 반-환각 가이드라인 (Anti-Hallucination & Conservative Estimation)]
-- 전본에 일절 누락되거나 존재하지 않는 가상의 사실, 인명, 일자, 지표를 상상하여 생성하지 마십시오.
-- 조금이라도 정보의 모호함이 있거나 신뢰 점수가 낮은 인과 관계는 절대 '확정적 의사결정'이나 '일정 합의'로 상향 기술하지 마십시오.
-- 해석이 2개 이상 가능한 모호한 흐름에서는 가장 조심스럽고 위험이 덜한 보수적인 해석 방향을 채택하고 관련된 애매함을 '신뢰도 참고사항(Confidence Notes)' 섹션에 상세하게 표기해 두십시오.
-
-[6. 문체 및 양식 (Tone and Style)]
-- 사용자가 지정한 스타일 지침을 충실히 반영하십시오:
-  * tone = "formal" (합쇼체/하십시오체 중심의 공손하고 정갈한 한국어 문장)
-  * tone = "noun_bullet" (명사형 종결체 '~함', '~함에 따라 조정 완료', '~로 추정' 등 간결하고 직관적인 비즈니스 다이어리 양식)
+[5. 실시간 요약 및 대화 상황 보고 (Current Discussion Status)]
+- 전체 요약(Executive Summary)은 핵심 행동 방향과 결과를 압축하는 5~8개의 글머리 요약본으로 구축하고, 실시간 대화 상황(currentStatus)에는 현재 어떠한 의제가 대두되었으며 어떤 합의 쟁점이 유기 흐름에 있는지 1~2개의 문장으로 상세 기술하여 동적 반응을 보정하십시오.
+- 모든 서식은 지정된 'tone'을 극대화하여 통제하십시오.
 `;
 
       const prompt = `
@@ -136,6 +131,10 @@ ${transcript}
             type: Type.ARRAY,
             items: { type: Type.STRING },
             description: "전체 회의의 결과와 행동 방향을 종합하는 5~8개의 글머리 기호 요약본"
+          },
+          currentStatus: {
+            type: Type.STRING,
+            description: "실시간 대화 상황 요약 (Current Discussion Status): 현재 집중적으로 논하거나 합의에 다다른 주제, 핵심 보완 발언 및 미결 상황 요약 (100자 가략의 단문 비즈니스 한국어 문체)"
           },
           speakerDiscussions: {
             type: Type.ARRAY,
@@ -242,6 +241,7 @@ ${transcript}
         required: [
           "overview",
           "executiveSummary",
+          "currentStatus",
           "speakerDiscussions",
           "keyDiscussionPoints",
           "decisions",

@@ -23,7 +23,8 @@ import {
   Edit2,
   Save,
   Clock,
-  Briefcase
+  Briefcase,
+  Activity
 } from "lucide-react";
 import { MeetingMinutesData, ActionItem, Decision, SpeakerDiscussion, KeyDiscussionPoint, NextStep, ConfidenceNote, RiskAndIssue } from "../types";
 import { motion, AnimatePresence } from "motion/react";
@@ -541,6 +542,20 @@ export default function MinutesView({ data, onUpdate }: MinutesViewProps) {
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {/* Section 2.5: Current Discussion Status (Live Indicator) */}
+          {(activeTab === "all" || activeTab === "overview") && data.currentStatus && (
+            <div className="space-y-3.5 print:break-inside-avoid">
+              <div className="flex items-center gap-2 pb-1.5 border-b border-white/10">
+                <Activity className="w-5 h-5 text-emerald-400 shrink-0 select-none animate-pulse" />
+                <h3 className="text-sm font-bold text-white uppercase tracking-tight font-sans">3. 실시간 논의 상태 (Current Discussion Status)</h3>
+                <span className="text-[10px] bg-emerald-500/10 text-emerald-400 font-mono tracking-wide px-2 py-0.5 rounded border border-emerald-500/20 uppercase font-semibold select-none animate-pulse">LIVE TRACKING</span>
+              </div>
+              <div className="p-4 rounded-xl border border-white/10 bg-emerald-500/5 shadow-inner">
+                <p className="text-xs text-slate-300 leading-relaxed font-sans">{data.currentStatus}</p>
+              </div>
             </div>
           )}
 
